@@ -1,0 +1,30 @@
+# Base configuration layer. Overridden by .env, then by environment variables,
+# then by CLI flags (CLI > env > .env > this file > code defaults).
+
+log_level: INFO
+
+browser:
+  headless: false
+  slow_mo_ms: 0
+  viewport_width: 1280
+  viewport_height: 900
+  storage_state_path: ~/.medium_publisher/storage_state.json
+  # channel: chrome  # use real installed Chrome instead of bundled Chromium
+
+retry:
+  max_attempts: 3
+  base_delay: 1.0
+  max_delay: 30.0
+  jitter: 0.5
+
+paths:
+  articles_dir: articles
+  logs_dir: logs
+  screenshots_dir: screenshots
+  history_db_path: history.sqlite3
+
+timeouts:
+  navigation_ms: 20000
+  element_ms: 8000
+  upload_ms: 30000
+  publish_confirm_ms: 20000
