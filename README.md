@@ -127,25 +127,55 @@ Supported formats: PNG, JPG/JPEG, WebP.
 
 ## How it works (and its limits)
 
-- **Interaction style**: typing and clicking, not direct DOM manipulation. Medium's
-  editor is a React app that can silently discard externally-injected DOM state on its
-  next re-render, so this tool drives it the same way a human would -- via Medium's own
-  markdown-shortcut autoformatting (`## `, `> `, `* `, `` ``` ``, `---`) and keyboard
-  shortcuts for bold/italic/links, falling back to Medium's "+" insert menu when a
-  shortcut doesn't seem to have worked.
+Verified live against Medium's editor as it exists today. Since it's undocumented and
+can change without notice, treat everything below as current findings, not guarantees.
+
+- **Interaction style**: typing and clicking, not direct DOM manipulation -- Medium's
+  editor can silently discard externally-injected DOM state on its next re-render, so
+  this tool drives it the same way a human would. This extends to pacing: randomized
+  per-keystroke delay, a randomized pause between blocks within an article, and a
+  longer randomized pause between articles in `bulk-publish` -- on top of the stealth
+  measures in `login`/`medium.py` (`navigator.webdriver` override, disabling Chromium's
+  `AutomationControlled` flag, a persistent login session reused across runs).
+- **Headings and blockquotes**: typed `## `/`> ` shortcuts do **not** auto-convert on
+  this editor (they show up as literal text). Instead, the text is typed as a normal
+  paragraph, selected, and the selection's floating toolbar button (large/small heading,
+  or quote) is clicked.
+- **Lists**: typed `* `/`1. ` shortcuts **do** reliably convert to a real list.
+- **Bold/italic**: applied via `Ctrl/Cmd+B`/`+I` on the selection, then explicitly
+  toggled back off afterward -- otherwise the formatting "leaks" into everything typed
+  next.
+- **Links are not applied.** Ctrl+K's link popup didn't reliably take keyboard focus
+  under automation and corrupted unrelated fields in testing, so link runs are inserted
+  as plain text (logged as a warning) rather than risk that again.
+- **Code blocks have no working shortcut or menu path on this editor**, so they're
+  inserted as a plain paragraph. Medium's own smart-quote autoformatting will also
+  convert straight quotes to typographic ones inside that text, which can make the
+  result invalid as literal code if copied out.
+- **Dividers**: the `---` shortcut is attempted once; if it doesn't convert, the
+  divider is skipped with a warning rather than left as literal text.
+- **Images are not currently uploaded.** Medium's "+" insert-menu popup is hidden by
+  CSS (`visibility: hidden; opacity: 0`) until an `is-active` class is added by some
+  interaction that a real click/hover reliably triggers for a human but that click(),
+  hover(), and a stepped mouse-move all failed to trigger under Playwright automation
+  in testing. Each image is skipped with a warning and a debug screenshot/HTML dump
+  rather than blocking the rest of the article. If you want to pick this up: the
+  popup and its buttons (`data-action="inline-menu-image"` etc.) are always present in
+  the DOM, just invisible -- the open question is what interaction actually flips
+  `is-active` under real browser conditions.
+- **Code block language**: Medium's editor has no language picker, so a fenced code
+  block's language tag is dropped (with a logged warning either way, on top of the
+  smart-quotes issue above). It's still recoverable from your original `.md` file and
+  the history database.
+- **Subtitle**: no dedicated subtitle field exists on this editor, so it's rendered as
+  an italic first paragraph instead of being silently dropped.
+- **Known gaps**: nested lists, tables, and multiple images in one figure aren't
+  modeled. Unsupported Markdown constructs degrade to a plain paragraph with a logged
+  warning rather than failing the whole article.
 - **No arbitrary sleeps**: every wait is an explicit Playwright condition (a selector
   becoming visible, a URL pattern, an image's `src` changing away from a `blob:` URL).
   Flaky steps (selector resolution, image upload, navigation) retry with exponential
   backoff (`publisher/retry.py`).
-- **Code block language**: Medium's editor has no language picker, so a fenced code
-  block's language tag is dropped from the published post (with a logged warning). It's
-  still recoverable from your original `.md` file and from the history database.
-- **Subtitle**: if Medium's editor doesn't expose a dedicated subtitle field at the time
-  you run this, the subtitle is rendered as an italic first paragraph instead of being
-  silently dropped.
-- **Known gaps**: nested lists, tables, and multiple images in one figure aren't
-  modeled. Unsupported Markdown constructs degrade to a plain paragraph with a logged
-  warning rather than failing the whole article.
 
 ## Troubleshooting
 
@@ -161,13 +191,13 @@ a selector failed to resolve.
 ## Updating selectors when Medium's UI changes
 
 Every CSS/text/role selector this project uses lives in **`publisher/selectors.py`**,
-nowhere else. Each UI element is a `SelectorGroup` with a primary selector plus one or
-more fallbacks (e.g. ARIA role/label, then visible text, then a CSS class substring, then
-DOM position as a last resort). `python -m publisher.app test` resolves every pre-editor
-selector group without creating a story and prints an OK/FAIL table -- run it first when
-something breaks. The logs also warn whenever a fallback selector had to be used instead
-of the primary one, which is your early signal that `primary` is stale even before
-something fully breaks.
+nowhere else. Each UI element is a `SelectorGroup` with a primary selector and, where a
+genuinely distinct alternative exists, one fallback -- most primaries are Medium's own
+`data-testid`/`data-action` attributes, confirmed against a live session, so most groups
+don't need one. `python -m publisher.app test` resolves every pre-editor selector group
+without creating a story and prints an OK/FAIL table -- run it first when something
+breaks. The logs also warn whenever a fallback had to be used instead of the primary,
+which is your early signal that `primary` is stale even before something fully breaks.
 
 To fix a broken selector: open the failure screenshot/HTML dump (or inspect Medium live
 in a browser's DevTools), find the new selector, and update the relevant `SelectorGroup`
@@ -180,8 +210,8 @@ pytest
 ```
 
 Covers Markdown parsing (every block type + frontmatter), the selector registry's
-structural invariants (every group has a primary and a fallback, no duplicate
-selectors), the content model, and the SQLite history's dedup/resume logic. There are
+structural invariants (every group has a primary selector, no duplicate selectors),
+the content model, and the SQLite history's dedup/resume logic. There are
 deliberately no tests that drive a real logged-in Medium session (too flaky to be
 useful in CI) -- `python -m publisher.app test` is the manual equivalent for live
 verification.

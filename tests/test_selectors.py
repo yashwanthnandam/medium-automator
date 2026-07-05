@@ -6,11 +6,6 @@ def test_every_group_has_a_primary_selector():
         assert group.primary, f"{name} has an empty primary selector"
 
 
-def test_every_group_has_at_least_one_fallback():
-    for name, group in selectors.all_groups().items():
-        assert len(group.fallbacks) >= 1, f"{name} has no fallback selector"
-
-
 def test_no_duplicate_selector_strings_across_groups():
     seen: dict[str, str] = {}
     for name, group in selectors.all_groups().items():

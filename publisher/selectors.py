@@ -1,11 +1,10 @@
 """Every Playwright selector used against Medium's UI, in one place.
 
 Medium's editor is an unversioned, unofficial automation target: its DOM can change
-without notice. Each :class:`SelectorGroup` below declares a primary selector plus one
-or more fallback strategies (role/aria-label -> text content -> CSS class substring ->
-DOM position, roughly in that order of preference). :func:`resolve` tries them in order
-and logs which one actually worked, so a warning in the logs is the signal that
-``primary`` needs to be updated to match Medium's current markup.
+without notice. Each :class:`SelectorGroup` below declares a primary selector plus,
+where genuinely warranted, a fallback. :func:`resolve` tries them in order and logs
+which one actually worked, so a warning in the logs is the signal that ``primary``
+needs to be updated to match Medium's current markup.
 
 When Medium changes its UI: run ``python -m publisher.app test`` to see which groups
 fail to resolve, inspect the live page (or a saved failure screenshot/HTML dump), and
@@ -33,7 +32,7 @@ _REGISTRY: dict[str, "SelectorGroup"] = {}
 class SelectorGroup(BaseModel):
     name: str
     primary: str
-    fallbacks: list[str] = Field(min_length=1)
+    fallbacks: list[str] = Field(default_factory=list)
     notes: str = ""
 
 
@@ -95,17 +94,8 @@ SESSION_AVATAR = _register(
     SelectorGroup(
         name="SESSION_AVATAR",
         primary='[data-testid="headerUserIcon"]',
-        fallbacks=[
-            '[data-testid="headerNotificationButton"]',
-            "header img:last-of-type",
-            '[aria-label*="profile" i]',
-        ],
-        notes=(
-            "data-testid attributes are Medium's own stable test hooks, confirmed via "
-            "live DOM inspection on 2026-07-05 -- far more reliable than the CSS "
-            "classes, which are auto-generated per build (e.g. class=\"bd ak bf...\") "
-            "and unusable as selectors."
-        ),
+        fallbacks=['[data-testid="headerNotificationButton"]'],
+        notes="data-testid attributes are Medium's own stable test hooks, confirmed live on 2026-07-05.",
     )
 )
 
@@ -115,35 +105,23 @@ NEW_STORY_BUTTON = _register(
     SelectorGroup(
         name="NEW_STORY_BUTTON",
         primary='[data-testid="headerWriteButton"]',
-        fallbacks=[
-            'role=link[name="Write"]',
-            "text=Write",
-        ],
-        notes="data-testid confirmed via live DOM inspection on 2026-07-05.",
+        notes="Confirmed live on 2026-07-05.",
     )
 )
 
 EDITOR_ROOT = _register(
     SelectorGroup(
         name="EDITOR_ROOT",
-        primary='[data-testid="editor"]',
-        fallbacks=[
-            '[role="textbox"][contenteditable="true"]',
-            "article[contenteditable]",
-        ],
-        notes="test-id if Medium exposes one, else contenteditable role, else editable article container.",
+        primary='[role="textbox"][contenteditable="true"]',
+        notes="Confirmed working against a live editor session on 2026-07-05.",
     )
 )
 
 TITLE_FIELD = _register(
     SelectorGroup(
         name="TITLE_FIELD",
-        primary='[data-default-value="Title" i]',
-        fallbacks=[
-            "h3[contenteditable] >> nth=0",
-            "h1[contenteditable] >> nth=0",
-        ],
-        notes="placeholder attribute, else first editable heading by position.",
+        primary='[data-testid="editorTitleParagraph"]',
+        notes="Confirmed live on 2026-07-05.",
     )
 )
 
@@ -151,13 +129,10 @@ SUBTITLE_FIELD = _register(
     SelectorGroup(
         name="SUBTITLE_FIELD",
         primary='[data-default-value="Subtitle" i]',
-        fallbacks=[
-            '[placeholder*="subtitle" i]',
-        ],
         notes=(
-            "No reliably-known Medium subtitle field as of this writing -- code only "
-            "probes this briefly and falls back to an italic first paragraph if it "
-            "doesn't resolve, rather than treating that as a hard failure."
+            "No dedicated subtitle field exists on this editor (confirmed live) -- "
+            "the caller probes this briefly and falls back to an italic first "
+            "paragraph rather than treating a miss here as a hard failure."
         ),
     )
 )
@@ -167,59 +142,16 @@ SUBTITLE_FIELD = _register(
 INSERT_MENU_BUTTON = _register(
     SelectorGroup(
         name="INSERT_MENU_BUTTON",
-        primary='[aria-label="Add" i]',
-        fallbacks=[
-            "[class*='addButton' i]",
-            "[class*='plusButton' i]",
-        ],
-        notes="aria-label, then class-name substrings for the floating +-button.",
+        primary='[data-testid="editorAddButton"]',
+        notes="Confirmed live on 2026-07-05.",
     )
 )
 
 INSERT_MENU_IMAGE_ITEM = _register(
     SelectorGroup(
         name="INSERT_MENU_IMAGE_ITEM",
-        primary='role=button[name="Image" i]',
-        fallbacks=[
-            "text=Add image",
-            "[aria-label*='image' i]",
-        ],
-        notes="role+accessible-name, then visible text, then aria-label substring.",
-    )
-)
-
-INSERT_MENU_CODE_ITEM = _register(
-    SelectorGroup(
-        name="INSERT_MENU_CODE_ITEM",
-        primary='role=button[name="Code Block" i]',
-        fallbacks=[
-            "text=Code Block",
-            "[aria-label*='code' i]",
-        ],
-        notes="Only used as a fallback when the ``` shortcut probe fails.",
-    )
-)
-
-INSERT_MENU_DIVIDER_ITEM = _register(
-    SelectorGroup(
-        name="INSERT_MENU_DIVIDER_ITEM",
-        primary='role=button[name="Divider" i]',
-        fallbacks=[
-            "text=Divider",
-            "[aria-label*='divider' i]",
-        ],
-        notes="Only used as a fallback when the --- shortcut probe fails.",
-    )
-)
-
-IMAGE_UPLOAD_PROGRESS = _register(
-    SelectorGroup(
-        name="IMAGE_UPLOAD_PROGRESS",
-        primary='[role="progressbar"]',
-        fallbacks=[
-            "[class*='progress' i]",
-        ],
-        notes="Secondary corroborating signal only; primary upload-complete check is a src/complete poll.",
+        primary='[data-action="inline-menu-image"]',
+        notes="Confirmed live on 2026-07-05.",
     )
 )
 
@@ -227,10 +159,45 @@ CAPTION_FIELD = _register(
     SelectorGroup(
         name="CAPTION_FIELD",
         primary='figure [data-default-value="Type caption for image (optional)" i]',
+        notes="Scoped under the freshly-inserted <figure>; not yet exercised live.",
+    )
+)
+
+# --- Selection-triggered floating toolbar ------------------------------------------
+# Appears when text is selected; typed '## '/'> ' shortcuts do NOT auto-convert on
+# this editor (confirmed live on 2026-07-05), so headings/quotes are applied by
+# selecting the text and clicking one of these buttons instead.
+
+TOOLBAR_H3 = _register(
+    SelectorGroup(
+        name="TOOLBAR_H3",
+        primary='[data-action="h3"]',
         fallbacks=[
-            "figure figcaption[contenteditable]",
+            '[data-action-source="quote_menu"][data-action="h3"]',
         ],
-        notes="Scoped under the freshly-inserted <figure>; placeholder text, else editable figcaption.",
+        notes="Large-heading button, confirmed via live failure-HTML inspection on 2026-07-05.",
+    )
+)
+
+TOOLBAR_H4 = _register(
+    SelectorGroup(
+        name="TOOLBAR_H4",
+        primary='[data-action="h4"]',
+        fallbacks=[
+            '[data-action-source="quote_menu"][data-action="h4"]',
+        ],
+        notes="Small-heading button, confirmed via live failure-HTML inspection on 2026-07-05.",
+    )
+)
+
+TOOLBAR_QUOTE = _register(
+    SelectorGroup(
+        name="TOOLBAR_QUOTE",
+        primary='[data-action="cycle-quote"]',
+        fallbacks=[
+            '[data-action-source="quote_menu"][data-action="cycle-quote"]',
+        ],
+        notes="Blockquote button, confirmed via live failure-HTML inspection on 2026-07-05.",
     )
 )
 

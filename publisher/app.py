@@ -19,7 +19,7 @@ from publisher.medium import MediumPublisher
 from publisher.models import Article
 from publisher.scheduler import parse_target_datetime, run_scheduled
 from publisher.url_importer import import_from_url
-from publisher.utils import slugify
+from publisher.utils import human_pause, slugify
 
 app = typer.Typer(help="Publish Markdown articles to Medium via browser automation.")
 logger = get_logger("app")
@@ -200,7 +200,7 @@ def bulk_publish(
         ) as progress:
             task_id = progress.add_task("Publishing" if mode == "publish" else "Drafting", total=len(to_run))
             with MediumPublisher(settings, headless=headless) as publisher:
-                for path, article in to_run:
+                for index, (path, article) in enumerate(to_run, start=1):
                     progress.update(task_id, description=path.name)
                     try:
                         _execute_article(publisher, history, path, article, mode)
@@ -208,6 +208,8 @@ def bulk_publish(
                     except Exception:  # noqa: BLE001 - already logged/recorded; keep the batch going
                         failed += 1
                     progress.advance(task_id)
+                    if index < len(to_run):
+                        human_pause(3.0, 8.0)
 
         console.print(f"[green]{succeeded} succeeded[/green], [red]{failed} failed[/red] out of {len(to_run)}.")
 

@@ -47,6 +47,16 @@ def human_type_delay() -> int:
     return random.randint(15, 45)
 
 
+def human_pause(min_seconds: float, max_seconds: float) -> None:
+    """Randomized pacing delay mimicking a human pausing between paragraphs/articles.
+
+    Distinct from the "no arbitrary sleep()" rule elsewhere in this project, which is
+    about never using sleep as a substitute for waiting on verified page state. This
+    never does that -- it only adds human-like pacing on top of already-settled state.
+    """
+    time.sleep(random.uniform(min_seconds, max_seconds))
+
+
 def sha256_hexdigest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 

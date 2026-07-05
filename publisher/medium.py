@@ -36,6 +36,7 @@ from publisher.retry import RetryConfig, call_with_retry
 from publisher.utils import (
     STEALTH_INIT_SCRIPT,
     browser_launch_kwargs,
+    human_pause,
     human_type_delay,
     timestamp_for_filename,
     truncate_tags,
@@ -170,6 +171,8 @@ class MediumPublisher:
         for index, block in enumerate(blocks, start=1):
             logger.info("Inserting block %d/%d (%s)...", index, len(blocks), block.type.value)
             self.insert_block(block)
+            if index < len(blocks):
+                human_pause(0.5, 1.5)
 
     # -- inline text / formatting ------------------------------------------------------
 
@@ -182,28 +185,51 @@ class MediumPublisher:
                 continue
 
             page.keyboard.type(run.text, delay=human_type_delay())
-            if run.bold or run.italic or run.link_href:
+
+            if run.link_href:
+                # Ctrl+K's link popup does not reliably receive keyboard focus via
+                # Playwright's synthetic input, and typing the URL while a selection
+                # was active corrupted unrelated fields in testing -- until a verified
+                # mechanism exists, leave the run as plain text rather than risk that.
+                logger.warning(
+                    "Not applying link to %r -- link insertion is not yet verified "
+                    "reliable on this Medium editor; href %r was dropped.",
+                    run.text,
+                    run.link_href,
+                )
+
+            if run.bold or run.italic:
                 for _ in range(len(run.text)):
                     page.keyboard.press("Shift+ArrowLeft")
                 if run.bold:
                     page.keyboard.press("ControlOrMeta+b")
                 if run.italic:
                     page.keyboard.press("ControlOrMeta+i")
-                if run.link_href:
-                    page.keyboard.press("ControlOrMeta+k")
-                    page.keyboard.type(run.link_href, delay=human_type_delay())
-                    page.keyboard.press("Enter")
                 page.keyboard.press("ArrowRight")
+                # Collapsing the selection can leave the *typing caret* still in the
+                # format just applied (bold/italic otherwise "leaks" into every run
+                # typed afterward for the rest of the document) -- toggle back off.
+                if run.bold:
+                    page.keyboard.press("ControlOrMeta+b")
+                if run.italic:
+                    page.keyboard.press("ControlOrMeta+i")
 
     # -- block insertion --------------------------------------------------------------
 
     def _insert_heading(self, block: HeadingBlock) -> None:
+        """Type the text as a normal paragraph, select it, then apply the heading via
+        the selection toolbar's h3/h4 button -- typed '## '/'### ' shortcuts don't
+        auto-convert on this editor (confirmed live: they show up as literal text)."""
         assert self.page is not None
-        prefix = "## " if block.level == 1 else "### "
+        page = self.page
         text = "".join(run.text for run in block.runs)
-        self.page.keyboard.type(prefix, delay=human_type_delay())
-        self.page.keyboard.type(text, delay=human_type_delay())
-        self.page.keyboard.press("Enter")
+        page.keyboard.type(text, delay=human_type_delay())
+        for _ in range(len(text)):
+            page.keyboard.press("Shift+ArrowLeft")
+        toolbar_group = selectors.TOOLBAR_H3 if block.level == 1 else selectors.TOOLBAR_H4
+        selectors.resolve(page, toolbar_group, timeout=self.settings.timeouts.element_ms).click()
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("Enter")
 
     def _insert_paragraph(self, block: ParagraphBlock) -> None:
         assert self.page is not None
@@ -217,6 +243,7 @@ class MediumPublisher:
         self._insert_list(block.items, ordered=True)
 
     def _insert_list(self, items: list[list[InlineRun]], ordered: bool) -> None:
+        """'* '/'1. ' reliably converts to a real <li> on this editor (confirmed live)."""
         assert self.page is not None
         page = self.page
         marker = "1. " if ordered else "* "
@@ -227,17 +254,23 @@ class MediumPublisher:
         page.keyboard.press("Backspace")
 
     def _insert_blockquote(self, block: BlockquoteBlock) -> None:
+        """Type each line as its own paragraph, select it, then apply the quote via
+        the selection toolbar's cycle-quote button -- a typed '> ' shortcut doesn't
+        auto-convert on this editor (confirmed live: it shows up as literal text)."""
         assert self.page is not None
         page = self.page
-        page.keyboard.type("> ", delay=human_type_delay())
-        for index, line_runs in enumerate(block.lines):
+        for line_runs in block.lines:
             self._type_inline_runs(line_runs)
-            if index < len(block.lines) - 1:
-                page.keyboard.press("Shift+Enter")
-        page.keyboard.press("Enter")
-        page.keyboard.press("Backspace")
+            text_len = sum(len(run.text) for run in line_runs)
+            for _ in range(text_len):
+                page.keyboard.press("Shift+ArrowLeft")
+            selectors.resolve(page, selectors.TOOLBAR_QUOTE, timeout=self.settings.timeouts.element_ms).click()
+            page.keyboard.press("ArrowRight")
+            page.keyboard.press("Enter")
 
     def _insert_code_block(self, block: CodeBlock) -> None:
+        """No ```-style shortcut or menu on this editor converts to a real code block
+        (confirmed live) -- insert as a plain paragraph instead."""
         assert self.page is not None
         page = self.page
         if block.language:
@@ -245,29 +278,27 @@ class MediumPublisher:
                 "Dropping code language %r -- Medium's editor has no language picker.",
                 block.language,
             )
-
-        if not self._probe_shortcut("```", "pre"):
-            self._open_insert_menu_item(selectors.INSERT_MENU_CODE_ITEM)
-
         lines = block.code.split("\n")
         for index, line in enumerate(lines):
             page.keyboard.type(line, delay=human_type_delay())
             if index < len(lines) - 1:
                 page.keyboard.press("Shift+Enter")
         page.keyboard.press("Enter")
-        page.keyboard.press("Backspace")
 
     def _insert_divider(self, block: DividerBlock) -> None:
+        """The --- shortcut is the only known way to insert a real divider on this
+        editor; skip with a warning if it doesn't convert rather than leave literal
+        '---' text or a raw <hr> attempt sitting half-applied."""
         if not self._probe_shortcut("---", "hr"):
-            self._open_insert_menu_item(selectors.INSERT_MENU_DIVIDER_ITEM)
+            logger.warning("Divider shortcut did not convert on this editor; skipping it.")
 
     def _probe_shortcut(self, shortcut_text: str, resulting_tag_selector: str) -> bool:
         """Type a markdown-shortcut prefix and check whether Medium's autoformat kicked in.
 
         Compares the count of ``resulting_tag_selector`` elements before/after, rather
         than just checking for its existence, since an earlier block of the same kind
-        may already be on the page. On failure, undoes the typed text so the
-        insert-menu fallback starts from a clean, empty line.
+        may already be on the page. On failure, undoes the typed text, leaving the
+        caller on a clean, empty line.
         """
         assert self.page is not None
         page = self.page
@@ -286,36 +317,36 @@ class MediumPublisher:
                 page.keyboard.press("Backspace")
             return False
 
-    def _open_insert_menu_item(self, item_group: selectors.SelectorGroup) -> None:
-        assert self.page is not None
-        page = self.page
-        menu_btn = selectors.resolve(
-            page, selectors.INSERT_MENU_BUTTON, timeout=self.settings.timeouts.element_ms
-        )
-        menu_btn.click()
-        item = selectors.resolve(page, item_group, timeout=self.settings.timeouts.element_ms)
-        item.click()
-
     def _insert_image(self, block: ImageBlock) -> None:
+        """Known unresolved limitation: the insert-menu popup is hidden by default
+        (visibility:hidden; opacity:0 in its CSS) and needs an "is-active" class that
+        neither click(), hover(), nor a stepped mouse move ever triggers here, despite
+        working for a real user -- see README. Skip the image with a warning."""
         assert self.page is not None
         page = self.page
         logger.info("Uploading image %s...", block.source_path.name)
 
-        menu_btn = selectors.resolve(
-            page, selectors.INSERT_MENU_BUTTON, timeout=self.settings.timeouts.element_ms
-        )
-        menu_btn.click()
-
         try:
+            menu_btn = selectors.resolve(
+                page, selectors.INSERT_MENU_BUTTON, timeout=self.settings.timeouts.element_ms
+            )
+            menu_btn.click()
             with page.expect_file_chooser(timeout=self.settings.timeouts.element_ms) as fc_info:
                 image_item = selectors.resolve(
                     page, selectors.INSERT_MENU_IMAGE_ITEM, timeout=self.settings.timeouts.element_ms
                 )
                 image_item.click()
             fc_info.value.set_files(str(block.source_path))
-        except PlaywrightTimeoutError:
-            logger.warning("No native file chooser fired; falling back to a direct file input.")
-            page.locator("input[type=file]").first.set_input_files(str(block.source_path))
+        except (selectors.SelectorResolutionError, PlaywrightTimeoutError) as exc:
+            screenshot, html = self.capture_failure_artifacts(f"image-menu-{block.source_path.stem}")
+            logger.warning(
+                "Could not open the image insert menu (%s); skipping %s. Debug artifacts: %s, %s",
+                exc,
+                block.source_path.name,
+                screenshot,
+                html,
+            )
+            return
 
         call_with_retry(
             self._wait_for_image_upload,

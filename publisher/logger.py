@@ -29,7 +29,10 @@ def setup_logging(log_dir: Path, level: str = "INFO") -> logging.Logger:
     log_dir.mkdir(parents=True, exist_ok=True)
     logger.setLevel(level.upper())
 
-    rich_handler = RichHandler(console=console, markup=True, rich_tracebacks=True, show_path=False)
+    # markup=False: log messages routinely embed raw CSS selectors like '[role="x"]',
+    # which Rich's markup parser would otherwise try to interpret as styling tags and
+    # silently mangle. Only direct console.print(...) calls use intentional markup.
+    rich_handler = RichHandler(console=console, markup=False, rich_tracebacks=True, show_path=False)
     rich_handler.setLevel(level.upper())
 
     file_handler = RotatingFileHandler(
