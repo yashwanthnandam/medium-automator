@@ -94,6 +94,11 @@ python -m publisher.app schedule articles/article.md --at "2026-08-01 09:00" --m
 # Import a web page as a local Markdown article (optionally publish/draft right away)
 python -m publisher.app import-url https://example.com/some-post --draft
 
+# Generate an article from a topic with OpenAI, then publish/draft it (prompts for
+# confirmation before it goes live -- pass --yes to skip that and fully automate it)
+python -m publisher.app generate "why code review matters" --tags engineering,culture
+python -m publisher.app generate "a topic" --mode draft --yes
+
 # Review recent publish/draft attempts
 python -m publisher.app history --limit 20
 python -m publisher.app history --status failed
@@ -124,6 +129,18 @@ Body content starts here...
 
 Local images use a normal relative Markdown link: `![alt text](images/diagram.png)`.
 Supported formats: PNG, JPG/JPEG, WebP.
+
+### Generating an article with AI
+
+`generate` calls OpenAI (requires `OPENAI_API_KEY` in `.env`) to write an article from
+a topic, saves it to `articles/<slug>/article.md` just like a hand-written one, then
+runs it through the same publish/draft pipeline. Its prompt deliberately restricts the
+model to headings, paragraphs, bold/italic, lists, and blockquotes -- the constructs
+this pipeline renders reliably (see below) -- so generated articles don't hit the
+code-block/link/image/divider limitations. By default it shows you the generated
+title/subtitle and asks for confirmation before publishing; pass `--yes` to skip that
+and fully automate it, understanding that means AI-written text can reach your public
+profile with no human review step at all.
 
 ## How it works (and its limits)
 

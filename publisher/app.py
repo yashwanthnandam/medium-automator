@@ -6,11 +6,13 @@ from pathlib import Path
 from typing import Any, Optional
 
 import typer
+from dotenv import load_dotenv
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
 from publisher import selectors
 from publisher.config import Settings
+from publisher.content_generator import generate_article_markdown, write_generated_article
 from publisher.history import HistoryStore
 from publisher.logger import console, get_logger, setup_logging
 from publisher.login import SessionExpiredError, interactive_login
@@ -20,6 +22,8 @@ from publisher.models import Article
 from publisher.scheduler import parse_target_datetime, run_scheduled
 from publisher.url_importer import import_from_url
 from publisher.utils import human_pause, slugify
+
+load_dotenv()
 
 app = typer.Typer(help="Publish Markdown articles to Medium via browser automation.")
 logger = get_logger("app")
@@ -212,6 +216,42 @@ def bulk_publish(
                         human_pause(3.0, 8.0)
 
         console.print(f"[green]{succeeded} succeeded[/green], [red]{failed} failed[/red] out of {len(to_run)}.")
+
+
+@app.command()
+def generate(
+    topic: str,
+    tags: str = typer.Option("", help="Comma-separated tags, up to 5."),
+    model: str = typer.Option("gpt-4o", help="OpenAI model to use."),
+    mode: str = typer.Option("publish", help="'publish' or 'draft'."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation prompt."),
+) -> None:
+    """Generate an article from a topic with OpenAI, then publish (or draft) it."""
+    if mode not in ("publish", "draft"):
+        raise typer.BadParameter("mode must be 'publish' or 'draft'")
+
+    settings = _load_settings()
+    tag_list = [t.strip() for t in tags.split(",") if t.strip()]
+
+    console.print(f"Generating article about {topic!r} with {model}...")
+    try:
+        markdown_text = generate_article_markdown(topic, tags=tag_list, model=model)
+    except Exception as exc:  # noqa: BLE001 - surface the OpenAI client's own error message
+        console.print(f"[red]Generation failed:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    article_path = write_generated_article(markdown_text, settings.paths.articles_dir)
+    article = parse_article(article_path)
+    console.print(f"[green]Generated:[/green] {article_path}")
+    console.print(f"Title: {article.title}")
+    if article.subtitle:
+        console.print(f"Subtitle: {article.subtitle}")
+
+    if not yes and not typer.confirm(f"{mode.capitalize()} {article.title!r} to Medium now?", default=False):
+        console.print(f"[yellow]Not {mode}ed. The generated file is saved at {article_path}.[/yellow]")
+        return
+
+    _publish_or_draft(article_path, mode=mode, force=False, headless=None)
 
 
 @app.command()
