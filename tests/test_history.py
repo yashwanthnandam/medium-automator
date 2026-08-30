@@ -45,17 +45,6 @@ def test_pending_for_bulk_force_includes_everything(store: HistoryStore):
     assert pending == [Path("a.md")]
 
 
-def test_update_status_changes_latest_record(store: HistoryStore):
-    record_id = store.record_attempt(
-        "a.md", "h1", "draft", "draft", medium_url="https://medium.com/draft"
-    )
-    store.update_status(record_id, "published", medium_url="https://medium.com/final")
-    latest = store.get_latest_for_path("a.md")
-    assert latest is not None
-    assert latest.status.value == "published"
-    assert latest.medium_url == "https://medium.com/final"
-
-
 def test_list_recent_orders_newest_first(store: HistoryStore):
     store.record_attempt("a.md", "h1", "publish", "published")
     store.record_attempt("b.md", "h2", "publish", "published")

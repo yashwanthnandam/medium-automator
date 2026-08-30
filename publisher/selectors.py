@@ -28,6 +28,13 @@ Scope = Union[Page, Locator]
 
 _REGISTRY: dict[str, "SelectorGroup"] = {}
 
+# Only a fallback: every call site in medium.py passes an explicit timeout from
+# settings.timeouts.
+DEFAULT_RESOLVE_TIMEOUT_MS = 8000
+# No candidate gets less than this, even in a long list -- a selector given 200ms
+# fails on page load rather than on being wrong.
+_MIN_CANDIDATE_TIMEOUT_MS = 1000
+
 
 class SelectorGroup(BaseModel):
     name: str
@@ -57,15 +64,20 @@ def all_groups() -> dict[str, SelectorGroup]:
     return dict(_REGISTRY)
 
 
-def resolve(scope: Scope, group: SelectorGroup, timeout: int = 8000) -> Locator:
+def resolve(
+    scope: Scope, group: SelectorGroup, timeout: int = DEFAULT_RESOLVE_TIMEOUT_MS
+) -> Locator:
     """Resolve a SelectorGroup against ``scope`` (a Page or a Locator sub-scope).
 
     Tries ``group.primary`` first, then each fallback in order, giving each candidate
-    an even share of ``timeout`` (floored at 1s so a long fallback list doesn't starve
-    early candidates of a fair chance). Returns the first Locator that becomes visible.
+    an even share of ``timeout``. The share is floored at
+    ``_MIN_CANDIDATE_TIMEOUT_MS`` so a long fallback list doesn't starve early
+    candidates of a fair chance -- which means a group with several fallbacks and a
+    short ``timeout`` can take longer than ``timeout`` overall. Returns the first
+    Locator that becomes visible.
     """
     candidates = [group.primary, *group.fallbacks]
-    per_candidate_timeout = max(1000, timeout // len(candidates))
+    per_candidate_timeout = max(_MIN_CANDIDATE_TIMEOUT_MS, timeout // len(candidates))
     tried: list[str] = []
 
     for index, selector in enumerate(candidates):
@@ -201,6 +213,34 @@ TOOLBAR_QUOTE = _register(
     )
 )
 
+LINK_INPUT = _register(
+    SelectorGroup(
+        name="LINK_INPUT",
+        primary='[data-default-value*="link" i]',
+        fallbacks=[
+            'input[placeholder*="link" i]',
+            'input[placeholder*="url" i]',
+        ],
+        notes=(
+            "The Ctrl/Cmd+K link popup's URL field. The caller only types once this "
+            "resolves as visible -- typing blindly into an unfocused popup while a "
+            "selection was active is what corrupted unrelated fields in earlier testing."
+        ),
+    )
+)
+
+FILE_INPUT = _register(
+    SelectorGroup(
+        name="FILE_INPUT",
+        primary='input[type="file"]',
+        notes=(
+            "The editor's own upload input. set_input_files() works on it even though "
+            "it is hidden, which sidesteps the insert-menu popup that never receives "
+            "its 'is-active' class under automation (see _insert_image)."
+        ),
+    )
+)
+
 # --- Publish flow --------------------------------------------------------------
 
 PUBLISH_BUTTON = _register(
@@ -290,3 +330,29 @@ DRAFT_SAVED_INDICATOR = _register(
         notes="Best-effort only; draft saving is Medium's autosave, this just confirms it fired.",
     )
 )
+
+
+# --- Structural CSS -----------------------------------------------------------
+# Used to inspect document *state* (where the caret sits, whether a shortcut
+# converted), not to find a clickable element, so these are plain CSS strings rather
+# than SelectorGroups -- but they still live here, so selectors.py stays the only
+# file in the project containing selector syntax.
+
+BLOCKQUOTE_CONTAINER = "blockquote"
+LIST_ITEM_CONTAINER = "li"
+HEADING_CONTAINER = "h1, h2, h3, h4, h5, h6"
+FIGURE_IMAGE = "figure img"
+HORIZONTAL_RULE = "hr"
+PRE_BLOCK = "pre"
+
+
+def link_css(href: str) -> str:
+    """CSS matching anchors that point at ``href`` -- used to verify a link actually
+    got applied to the selection before trusting that it did."""
+    escaped = href.replace("\\", "\\\\").replace('"', '\\"')
+    return f'a[href="{escaped}"]'
+
+
+def link_locator(scope: Scope, href: str) -> Locator:
+    """Locator form of :func:`link_css`."""
+    return scope.locator(link_css(href))

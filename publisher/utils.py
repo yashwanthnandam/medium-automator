@@ -30,7 +30,11 @@ def timestamp_for_filename() -> str:
     return time.strftime("%Y%m%d_%H%M%S")
 
 
-def truncate_tags(tags: list[str], max_tags: int = 5) -> list[str]:
+# Medium's own limit, not a preference -- there is no value in making it configurable.
+MAX_TAGS = 5
+
+
+def truncate_tags(tags: list[str], max_tags: int = MAX_TAGS) -> list[str]:
     """Medium allows at most ``max_tags`` tags per story; log and truncate if over."""
     if len(tags) > max_tags:
         logger.warning(
@@ -42,19 +46,19 @@ def truncate_tags(tags: list[str], max_tags: int = 5) -> list[str]:
     return tags[:max_tags]
 
 
-def human_type_delay() -> int:
-    """Randomized per-keystroke delay in milliseconds for page.keyboard.type(delay=...)."""
-    return random.randint(15, 45)
+def random_delay_ms(bounds: tuple[int, int]) -> int:
+    """Randomized per-keystroke delay in ms, for page.keyboard.type(delay=...)."""
+    return random.randint(*bounds)
 
 
-def human_pause(min_seconds: float, max_seconds: float) -> None:
+def human_pause(bounds: tuple[float, float]) -> None:
     """Randomized pacing delay mimicking a human pausing between paragraphs/articles.
 
     Distinct from the "no arbitrary sleep()" rule elsewhere in this project, which is
     about never using sleep as a substitute for waiting on verified page state. This
     never does that -- it only adds human-like pacing on top of already-settled state.
     """
-    time.sleep(random.uniform(min_seconds, max_seconds))
+    time.sleep(random.uniform(*bounds))
 
 
 def sha256_hexdigest(data: bytes) -> str:

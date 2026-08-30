@@ -79,24 +79,6 @@ class HistoryStore:
         self._conn.commit()
         return int(cursor.lastrowid)
 
-    def update_status(
-        self,
-        record_id: int,
-        status: str,
-        medium_url: str | None = None,
-        error_message: str | None = None,
-    ) -> None:
-        self._conn.execute(
-            """
-            UPDATE publish_history
-            SET status = ?, medium_url = COALESCE(?, medium_url),
-                error_message = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (status, medium_url, error_message, _utcnow_iso(), record_id),
-        )
-        self._conn.commit()
-
     def get_latest_for_path(self, article_path: str) -> PublishRecord | None:
         row = self._conn.execute(
             "SELECT * FROM publish_history WHERE article_path = ? ORDER BY id DESC LIMIT 1",

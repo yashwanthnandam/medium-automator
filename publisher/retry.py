@@ -6,10 +6,9 @@ here, deliberately, between retry attempts of an operation that has already fail
 
 from __future__ import annotations
 
-import functools
 import random
 import time
-from typing import Callable, ParamSpec, TypeVar
+from typing import Callable, TypeVar
 
 from pydantic import BaseModel
 
@@ -17,7 +16,6 @@ from publisher.logger import get_logger
 
 logger = get_logger("retry")
 
-P = ParamSpec("P")
 T = TypeVar("T")
 
 
@@ -53,11 +51,7 @@ def call_with_retry(
     op_name: str | None = None,
     **kwargs: object,
 ) -> T:
-    """Call ``fn(*args, **kwargs)``, retrying on the given exception types.
-
-    Non-decorator escape hatch for retrying an ad-hoc call (e.g. a bound method with
-    dynamic arguments) without defining a wrapper function just to decorate it.
-    """
+    """Call ``fn(*args, **kwargs)``, retrying on the given exception types."""
     cfg = config or RetryConfig()
     name = op_name or getattr(fn, "__name__", repr(fn))
     last_error: Exception | None = None
@@ -82,21 +76,3 @@ def call_with_retry(
 
     assert last_error is not None
     raise RetryExhaustedError(name, cfg.max_attempts, last_error) from last_error
-
-
-def retry(
-    config: RetryConfig | None = None,
-    exceptions: tuple[type[Exception], ...] = (Exception,),
-) -> Callable[[Callable[P, T]], Callable[P, T]]:
-    """Decorator form of :func:`call_with_retry`."""
-
-    def decorator(fn: Callable[P, T]) -> Callable[P, T]:
-        @functools.wraps(fn)
-        def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
-            return call_with_retry(
-                fn, *args, config=config, exceptions=exceptions, op_name=fn.__name__, **kwargs
-            )
-
-        return wrapper
-
-    return decorator

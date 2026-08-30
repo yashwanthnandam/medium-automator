@@ -35,7 +35,7 @@ def load_storage_state(settings: Settings) -> dict | None:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _avatar_visible(page: Page, timeout: int = 3000) -> bool:
+def _avatar_visible(page: Page, timeout: int) -> bool:
     try:
         selectors.resolve(page, selectors.SESSION_AVATAR, timeout=timeout)
         return True
@@ -43,7 +43,7 @@ def _avatar_visible(page: Page, timeout: int = 3000) -> bool:
         return False
 
 
-def validate_session(page: Page, timeout: int = 8000) -> bool:
+def validate_session(page: Page, timeout: int) -> bool:
     """Navigate to Medium's home page and check for a logged-in signal (the avatar)."""
     try:
         page.goto(MEDIUM_HOME_URL, wait_until="domcontentloaded", timeout=timeout)
@@ -53,7 +53,7 @@ def validate_session(page: Page, timeout: int = 8000) -> bool:
     return _avatar_visible(page, timeout=timeout)
 
 
-def require_valid_session(page: Page, timeout: int = 8000) -> None:
+def require_valid_session(page: Page, timeout: int) -> None:
     """Raise SessionExpiredError with a clear next step if the session isn't usable."""
     if not validate_session(page, timeout=timeout):
         raise SessionExpiredError(
@@ -61,15 +61,14 @@ def require_valid_session(page: Page, timeout: int = 8000) -> None:
         )
 
 
-def interactive_login(
-    settings: Settings, poll_interval: float = 2.0, max_wait_seconds: float = 300.0
-) -> None:
+def interactive_login(settings: Settings) -> None:
     """Open a real, visible browser for the user to log in to Medium manually.
 
-    Polls for the logged-in signal every ``poll_interval`` seconds (rather than one
-    wait) since email-based login can take real, unpredictable human time. On success,
-    persists ``storage_state`` to ``settings.browser.storage_state_path``.
+    Polls for the logged-in signal every ``settings.login.poll_interval_s`` (rather than
+    one long wait) since email-based login can take real, unpredictable human time. On
+    success, persists ``storage_state`` to ``settings.browser.storage_state_path``.
     """
+    login_settings = settings.login
     storage_state_path = settings.browser.storage_state_path
     storage_state_path.parent.mkdir(parents=True, exist_ok=True)
     # A persistent profile dir (rather than a fresh throwaway context) means a
@@ -98,19 +97,19 @@ def interactive_login(
             "email) there -- this will detect it automatically once finished."
         )
 
-        deadline = time.monotonic() + max_wait_seconds
+        deadline = time.monotonic() + login_settings.max_wait_s
         logged_in = False
         while time.monotonic() < deadline:
-            if _avatar_visible(page, timeout=1500):
+            if _avatar_visible(page, timeout=login_settings.avatar_probe_ms):
                 logged_in = True
                 break
-            time.sleep(poll_interval)
+            time.sleep(login_settings.poll_interval_s)
 
         if not logged_in:
             context.close()
             raise SessionExpiredError(
-                f"Timed out after {max_wait_seconds:.0f}s waiting for login to complete. "
-                f"Your progress was saved -- just run `login` again to continue."
+                f"Timed out after {login_settings.max_wait_s:.0f}s waiting for login to "
+                f"complete. Your progress was saved -- just run `login` again to continue."
             )
 
         context.storage_state(path=str(storage_state_path))

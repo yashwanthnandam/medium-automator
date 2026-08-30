@@ -9,13 +9,17 @@ from pathlib import Path
 from rich.console import Console
 from rich.logging import RichHandler
 
+from publisher.config import LoggingSettings
+
 console = Console()
 
 _ROOT_LOGGER_NAME = "medium_publisher"
 _configured = False
 
 
-def setup_logging(log_dir: Path, level: str = "INFO") -> logging.Logger:
+def setup_logging(
+    log_dir: Path, level: str = "INFO", rotation: LoggingSettings | None = None
+) -> logging.Logger:
     """Configure the shared root logger with a Rich console handler and a rotating file handler.
 
     Safe to call more than once; later calls are no-ops so CLI commands can call it
@@ -35,8 +39,12 @@ def setup_logging(log_dir: Path, level: str = "INFO") -> logging.Logger:
     rich_handler = RichHandler(console=console, markup=False, rich_tracebacks=True, show_path=False)
     rich_handler.setLevel(level.upper())
 
+    rotation = rotation or LoggingSettings()
     file_handler = RotatingFileHandler(
-        log_dir / "publisher.log", maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8"
+        log_dir / "publisher.log",
+        maxBytes=rotation.max_bytes,
+        backupCount=rotation.backup_count,
+        encoding="utf-8",
     )
     file_handler.setFormatter(
         logging.Formatter("%(asctime)s %(levelname)-8s %(name)s: %(message)s")

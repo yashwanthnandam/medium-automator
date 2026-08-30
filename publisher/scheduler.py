@@ -16,6 +16,11 @@ from publisher.logger import get_logger
 
 logger = get_logger("scheduler")
 
+_DEFAULT_POLL_INTERVAL_S = 1.0
+_DEFAULT_LOG_INTERVAL_S = 30.0
+# Inside this window, log every tick so the final wait is visibly counting down.
+_FINAL_COUNTDOWN_S = 10
+
 _SUPPORTED_FORMATS = (
     "%Y-%m-%d %H:%M",
     "%Y-%m-%d %H:%M:%S",
@@ -50,7 +55,7 @@ def parse_target_datetime(value: str) -> datetime:
 
 def wait_until(
     target: datetime,
-    poll_interval: float = 1.0,
+    poll_interval: float = _DEFAULT_POLL_INTERVAL_S,
     on_tick: Callable[[timedelta], None] | None = None,
 ) -> None:
     """Sleep in short increments until ``target``, calling ``on_tick`` with the
@@ -64,14 +69,25 @@ def wait_until(
         time.sleep(min(poll_interval, remaining.total_seconds()))
 
 
-def run_scheduled(target: datetime, run_fn: Callable[[], None], poll_interval: float = 1.0) -> None:
+def run_scheduled(
+    target: datetime,
+    run_fn: Callable[[], None],
+    poll_interval: float = _DEFAULT_POLL_INTERVAL_S,
+    log_every: float = _DEFAULT_LOG_INTERVAL_S,
+) -> None:
     """Wait until ``target``, then call ``run_fn`` (the caller's already-bound
     publish/draft closure -- this module has no knowledge of Article/MediumPublisher)."""
+    # Rate-limited by elapsed time rather than by "seconds remaining is a multiple of
+    # 30", which only logged at all because poll_interval happened to be exactly 1.0.
+    last_logged = [float("-inf")]
 
     def _log_tick(remaining: timedelta) -> None:
-        total_seconds = int(remaining.total_seconds())
-        if total_seconds % 30 == 0 or total_seconds <= 10:
-            logger.info("Waiting until %s (%ds remaining)...", target.isoformat(), total_seconds)
+        now = time.monotonic()
+        seconds_left = int(remaining.total_seconds())
+        if now - last_logged[0] < log_every and seconds_left > _FINAL_COUNTDOWN_S:
+            return
+        last_logged[0] = now
+        logger.info("Waiting until %s (%ds remaining)...", target.isoformat(), seconds_left)
 
     wait_until(target, poll_interval=poll_interval, on_tick=_log_tick)
     logger.info("Scheduled time reached, running now.")

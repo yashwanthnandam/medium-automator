@@ -1,5 +1,8 @@
 # Base configuration layer. Overridden by .env, then by environment variables,
 # then by CLI flags (CLI > env > .env > this file > code defaults).
+#
+# Looked up in the current directory first, then next to the installation -- so a
+# per-project config/settings.yaml wins where you have one.
 
 log_level: INFO
 
@@ -28,3 +31,42 @@ timeouts:
   element_ms: 8000
   upload_ms: 30000
   publish_confirm_ms: 20000
+  # For elements that legitimately may not exist (subtitle field, caption box,
+  # autosave indicator): the caller has a fallback, so don't wait the full budget.
+  optional_element_ms: 3000
+  # Did Medium's autoformat convert the shortcut we just typed?
+  probe_ms: 1000
+  link_popup_ms: 3000
+
+# How fast the editor is driven. Slower looks more human and is less likely to trip
+# bot detection; faster gets a bulk run done sooner.
+pacing:
+  type_delay_min_ms: 15
+  type_delay_max_ms: 45
+  block_pause_min_s: 0.5
+  block_pause_max_s: 1.5
+  article_pause_min_s: 3.0
+  article_pause_max_s: 8.0
+
+# Defaults for `generate`; --model overrides the model.
+generation:
+  model: gpt-4o
+  temperature: 0.8
+
+# Fetching and converting a remote page for `import-url`.
+importing:
+  http_timeout_s: 15.0
+  render_timeout_ms: 30000
+  # Below this much visible text, the page is assumed to be JS-rendered and is
+  # re-fetched with a real browser.
+  min_static_text_length: 200
+  max_image_bytes: 25000000
+
+login:
+  poll_interval_s: 2.0
+  max_wait_s: 300.0
+  avatar_probe_ms: 1500
+
+logging:
+  max_bytes: 5242880
+  backup_count: 5

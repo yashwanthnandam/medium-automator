@@ -20,6 +20,9 @@ paragraph handling works before the more interesting cases below.
 * First bullet point
 * Second bullet point with **bold** inside it
 * Third bullet point with a [link](https://example.com) inside it
+* Fourth bullet point with a nested list under it, which flattens to one level
+    * A nested child item
+    * Another nested child item
 
 1. First numbered step
 2. Second numbered step
@@ -42,3 +45,8 @@ def greet(name: str) -> str:
 
 That divider above and the image before this paragraph confirm horizontal
 rules and local image resolution both work end to end.
+
+This last paragraph is deliberately hard-wrapped across several source
+lines, with a heading above it that contains **bold** words, so that a
+published run shows at a glance whether soft line breaks are being
+collapsed to spaces and whether `inline code` survives the trip.
